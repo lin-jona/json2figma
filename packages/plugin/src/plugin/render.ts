@@ -426,8 +426,71 @@ rendererFactories.ELLIPSE = (node?: EllipseNode) => async (props: any = {}) => {
   return ellipseNode;
 };
 
+rendererFactories.FRAME = (node?: FrameNode) => async (props: any = {}) => {
+  const frameNode = node || props.node || figma.createFrame();
+
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+
+  baseNodeMixin(frameNode)(cleanProps);
+  layoutMixin(frameNode)(cleanProps);
+  await asyncGeometryMixin(frameNode, props);
+  exportMixin(frameNode)(cleanProps);
+  blendMixin(frameNode)(cleanProps);
+  sceneNodeMixin(frameNode)(cleanProps);
+  constraintsMixin(frameNode)(cleanProps);
+
+  return frameNode;
+};
+
+
+
 async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
   try {
+    // Special handling for GROUP nodes - create children first, then group them
+    if (node.type === 'GROUP') {
+      const childrenNodes: SceneNode[] = [];
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        for (const child of node.children) {
+          const childNode = await traverseAndRenderNode(child, parentNode);
+          if (childNode) {
+            childrenNodes.push(childNode);
+          }
+        }
+      }
+
+      // Create the group with the children
+      const groupNode = childrenNodes.length > 0
+        ? figma.group(childrenNodes, parentNode as PageNode)
+        : figma.group([figma.createRectangle()], parentNode as PageNode); // Fallback for empty groups
+
+      // Apply minimal properties to the group - groups have limited configurable properties
+      const normalizedProps = normalizeNodeProps(node);
+      const groupProps = {
+        name: normalizedProps.name,
+        visible: normalizedProps.visible,
+        locked: normalizedProps.locked,
+        opacity: normalizedProps.opacity,
+      };
+
+      // Apply basic node properties
+      Object.assign(groupNode, groupProps);
+
+      // Remove the fallback rectangle if it was created
+      if (childrenNodes.length === 0 && groupNode.children.length === 1) {
+        const tempRect = groupNode.children[0];
+        if (tempRect.type === 'RECTANGLE') {
+          tempRect.remove();
+        }
+      }
+
+      console.log(`Created GROUP:${node.name || node.id} -> ${describeNode(parentNode)}`);
+      return groupNode;
+    }
+
     const factory = rendererFactories[node.type];
     if (!factory) {
       console.warn(`Unsupported node type: ${node.type}`);
