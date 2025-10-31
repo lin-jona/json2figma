@@ -330,19 +330,8 @@ rendererFactories.TEXT = (node?: TextNode) => async (props: any = {}) => {
     textNode.textAutoResize = props.textAutoResize || 'WIDTH_AND_HEIGHT';
   }
 
-  // Set characters after font is loaded
-  if (props.characters !== undefined) {
-    textNode.characters = props.characters;
-  }
-
-  const oldFontSize = textNode.fontSize;
-  // Apply other text properties
-  const textProps = { ...cleanProps };
-  delete textProps.characters; // Already set above
-  patchedTextPropsAssign(textNode)(textProps);
-  if (oldFontSize !== textNode.fontSize) {
-    // noop: reserved for potential layout updates
-  }
+  // Apply text properties including characters
+  patchedTextPropsAssign(textNode)(cleanProps);
 
   if (props.textStyleId) {
     await textNode.setTextStyleIdAsync(props.textStyleId);
@@ -546,6 +535,7 @@ export const renderJSONRootToFigma = async (data: SerializedDocumentNode) => {
     }
 
     pageMixin(page as any)(serializedPage as any);
+    await (figma as any).setCurrentPageAsync(page);
 
     const pageChildren = Array.isArray(serializedPage.children) ? [...serializedPage.children].reverse() : [];
     for (const serializedChild of pageChildren) {
