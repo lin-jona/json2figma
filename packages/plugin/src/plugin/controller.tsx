@@ -3,7 +3,8 @@ import React from 'react';
 const { widget } = figma;
 const { AutoLayout, SVG } = widget as any;
 
-import { renderJSON } from '@elemental-figma/object-bridge';
+// import { renderJSON } from '@elemental-figma/object-bridge';
+import { renderJSONRootToFigma } from './render';
 import { render, View, Text } from '@react-platform/figma';
 
 // import { renderJSONRootToFigma } from './render';
@@ -37,7 +38,12 @@ figma.ui.onmessage = async (msg) => {
     }
     await loadFonts();
     try {
-      await renderJSON(data.document || data || testData);
+      const documentData = data?.document || data;
+      if (!documentData) {
+        console.warn('No document data provided');
+        return;
+      }
+      await renderJSONRootToFigma(documentData);
     } catch(err) {
       console.log(err)
     }

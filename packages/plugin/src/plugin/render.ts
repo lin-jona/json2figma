@@ -3,6 +3,19 @@
 // import { PlatformBridge } from './types';
 // import { BOOLEAN_OP_FACTORIES, FACTORIES, SKIP_AUTO_PROPS, SKIP_GROUP_PROPS, SKIP_IN_INSTANCE_PROPS, mainNodeId } from './common';
 import { SerializedPageNode } from './data/json-types';
+import {
+  baseNodeMixin,
+  blendMixin,
+  constraintsMixin,
+  exportMixin,
+  geometryMixin,
+  layoutMixin,
+  pageMixin,
+  sceneNodeMixin,
+} from '@elemental-figma/object-bridge/lib/mixins';
+import rendererFactories from '@elemental-figma/object-bridge/lib/renderers';
+import { propsAssign, isValidSize } from '@elemental-figma/object-bridge/lib/utils';
+import { DEFAULT_FONT } from '@elemental-figma/object-bridge/lib/utils/constants';
 
 
 
@@ -147,8 +160,6 @@ type SerializedNode = SerializedDocumentNode | SerializedInstanceNode | Serializ
 //   }
 // }
 
-console.log(123)
-
 // export async function deserializeNode(obj: SerializedNode): Promise<SceneNode | null> {
 //   // Load all referenced fonts and import all referenced components in parallel
 //   await Promise.all([
@@ -179,10 +190,6 @@ console.log(123)
 //   page.guides = page.guides.concat(guide)
 // }
 
-const applyBaseProps = (node, data) => {
-  node.name = data.name;
-}
-
 // interface BaseFrameMixin
 //   extends BaseNodeMixin,
 //     SceneNodeMixin,
@@ -206,237 +213,135 @@ const applyBaseProps = (node, data) => {
 //   guides: ReadonlyArray<Guide>
 //   inferredAutoLayout: InferredAutoLayoutResult | null
 // }
-interface BaseNodeProps {
-  name?: string;
-  pluginData?: {
-      [key: string]: string;
-  };
-  sharedPluginData?: {
-      [namespace: string]: {
-          [key: string]: string;
-      };
-  };
-  onNodeId?: (nodeId: string) => void;
-}
+/**
+ * @description 深度遍历 JSON 节点并挂载到父节点。
+ * @param node JSON 描述的子节点
+ * @param parentNode 目标父节点
+ */
+const patchedTextPropsAssign = propsAssign(
+  [
+    'characters',
+    'textAlignHorizontal',
+    'textAlignVertical',
+    'paragraphIndent',
+    'paragraphSpacing',
+    'autoRename',
+    'fontSize',
+    'textCase',
+    'textDecoration',
+    'letterSpacing',
+    'lineHeight',
+    'textStyleId',
+    'hyperlink',
+  ],
+  {
+    characters: '',
+    textAlignHorizontal: 'LEFT',
+    textAlignVertical: 'TOP',
+    paragraphIndent: 0,
+    paragraphSpacing: 0,
+    autoRename: false,
+    fontSize: 12,
+    textCase: 'ORIGINAL',
+    textDecoration: 'NONE',
+    letterSpacing: { value: 0, unit: 'PIXELS' },
+    lineHeight: { unit: 'AUTO' },
+    textStyleId: '',
+    hyperlink: null,
+  }
+);
 
+rendererFactories.TEXT = (node?: TextNode) => async (props: any = {}) => {
+  const textNode = node || props.node || figma.createText();
 
-const baseNodeMixin = (node: BaseNodeMixin) => (props: BaseNodeProps) => {
-  if (props.name) {
-      node.name = props.name;
+  baseNodeMixin(textNode)(props);
+  layoutMixin(textNode)(props);
+  geometryMixin(textNode)(props);
+  exportMixin(textNode)(props);
+  blendMixin(textNode)(props);
+  sceneNodeMixin(textNode)(props);
+  constraintsMixin(textNode)(props);
+
+  const fontName = props.fontName || DEFAULT_FONT;
+  if (fontName) {
+    await figma.loadFontAsync(fontName as FontName);
+    textNode.fontName = fontName;
   }
 
-  if (props.pluginData) {
-      Object.keys(props.pluginData).forEach(key => {
-          node.setPluginData(key, props.pluginData[key]);
-      });
+  if (
+    props.hasDefinedWidth &&
+    isValidSize(props.width) &&
+    isValidSize(textNode.height) &&
+    !props.textAutoResize
+  ) {
+    textNode.resize(props.width, textNode.height);
+    textNode.textAutoResize = 'HEIGHT';
+  } else {
+    textNode.textAutoResize = props.textAutoResize || 'WIDTH_AND_HEIGHT';
   }
 
-  if (props.sharedPluginData) {
-      Object.keys(props.sharedPluginData).forEach(namespace => {
-          Object.keys(props.sharedPluginData[namespace]).forEach(key => {
-              node.setSharedPluginData(namespace, key, props.sharedPluginData[namespace][key]);
-          });
-      });
+  const oldCharacters = textNode.characters;
+  const oldFontSize = textNode.fontSize;
+  patchedTextPropsAssign(textNode)(props);
+  if (oldCharacters !== textNode.characters || oldFontSize !== textNode.fontSize) {
+    // noop: reserved for potential layout updates
   }
+
+  return textNode;
 };
 
-interface LayoutProps {
-  relativeTransform?: Transform;
-  x?: number;
-  y?: number;
-  rotation?: number;
-  width?: number;
-  height?: number;
-  isWithoutConstraints?: boolean;
-  layoutAlign?: 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'INHERIT';
-  layoutGrow?: number;
-}
-
-export const isValidSize = (size?: number) => {
-  return size && size >= 0.01;
-};
-
-export const layoutMixin = (node: LayoutMixin & BaseNode) => (props: LayoutProps & { preventResizing?: boolean }) => {
-  if (props.preventResizing) {
-      return;
-  }
-  if (props.relativeTransform) {
-      node.relativeTransform = props.relativeTransform;
-  }
-  if (typeof props.x === 'number') {
-      node.x = props.x;
-  }
-  if (typeof props.y === 'number') {
-      node.y = props.y;
-  }
-  if (typeof props.rotation === 'number') {
-      node.rotation = props.rotation;
-  }
-  if ((isValidSize(props.width) || isValidSize(props.height)) && node.type !== 'LINE') {
-      if (props.isWithoutConstraints) {
-          node.resizeWithoutConstraints(props.width, props.height);
-      } else {
-          node.resize(
-              isValidSize(props.width) ? props.width : node.width,
-              isValidSize(props.height) ? props.height : node.height
-          );
-      }
+async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
+  const factory = rendererFactories[node.type];
+  if (!factory) {
+    console.warn(`Unsupported node type: ${node.type}`);
+    return null;
   }
 
-  if (isValidSize(props.width) && node.type === 'LINE') {
-      if (props.isWithoutConstraints) {
-          node.resizeWithoutConstraints(props.width, 0);
-      } else {
-          node.resize(props.width, 0);
-      }
+  const renderer = factory(undefined);
+  const newNode = await renderer(node);
+  if (!newNode) {
+    return null;
   }
 
-  node.layoutAlign = props.layoutAlign || 'INHERIT';
-  node.layoutGrow = props.layoutGrow || 0;
-};
+  parentNode.appendChild(newNode);
 
-const frameRenderer = (props) => {
-  const node = figma.createFrame();
-  baseNodeMixin(node)(props);
-  layoutMixin(node)(props);
-  // applyGeometryProps(node, props);
-  /// etc
-
-  return node;
-}
-
-const componentRenderer = (props) => {
-  const node = figma.createComponent();
-  baseNodeMixin(node)(props);
-  layoutMixin(node)(props);
-  // applyGeometryProps(node, props);
-  /// etc
-
-  return node;
-}
-
-const createNewGroup = () => {
-  const rect = figma.createRectangle();
-  rect.setPluginData('isGroupStubElement', 'true');
-  return figma.group([rect], figma.currentPage);
-};
-
-const groupRenderer = (props) => {
-  const node = createNewGroup();
-  baseNodeMixin(node)(props);
-  layoutMixin(node)(props);
-
-  return node;
-}
-
-const textRenderer = async (props) => {
-  const text = figma.createText();
-  text.x = props.x;
-  text.y = props.y;
-  await figma.loadFontAsync(text.fontName as any)
-  text.characters = props.characters || '';
-  text.fontSize = props.fontSize || 18;
-
-  // text.fontSize = 18
-  
-  text.fills = props.fills;
-
-  return text;
-  // Apply additional text-specific properties if needed
-};
-
-
-const renderers = {
-  FRAME: frameRenderer,
-  INSTANCE: frameRenderer,
-  TEXT: textRenderer,
-  GROUP: groupRenderer,
-  COMPONENT: componentRenderer,
-}
-
-async function traverseAndRenderNode(node, parentNode) {
-  // if (node.type === 'GROUP') {
-  //   // If the node is a group, we recursively render its children
-  //   if (node.children && node.children.length > 0) {
-  //     let groupChildren = [];
-  //     node.children.forEach(child => {
-  //       const groupChild = traverseAndRenderNode(child, parentNode);
-  //       groupChildren.push(groupChild);
-  //     });
-  //     figma.group(groupChildren, parentNode);
-  //   }
-  // } else {
-    // Create frame for the current node
-    let patchedNode = node.type === 'TEXT' ? { ...node, loadedFont: true } : node;
-    const newNode = await renderers[node.type](patchedNode);
-    if (!newNode) {
-      return;
+  if (Array.isArray(node.children) && node.children.length > 0 && 'appendChild' in newNode) {
+    const reversedChildren = [...node.children].reverse();
+    for (const child of reversedChildren) {
+      await traverseAndRenderNode(child, newNode as unknown as ChildrenMixin);
     }
-    
-    // Append the frame to the parent node
-    parentNode.appendChild(newNode);
+  }
 
-    // Recursively traverse children
-    if (node.children && node.children.length > 0) {
-      node.children.reverse().forEach(child => {
-        traverseAndRenderNode(child, newNode);
-      });
-    }
-    return newNode;
-  // }
+  return newNode;
 }
 
-// const renderJSONSceneToFigma = async (data: SerializedSceneNode) => {
-//   let node;
-//   if (data.type === 'FRAME') {
-//     node = await figma.createFrame();
-//     node.name = data.name;
-//     // frame.w
-//   }
-
-//   const nodes: SceneNode[] = Array(data.children.length)
-//       .fill(0)
-//       .map((_, i) => {
-//         const rect = figma.createRectangle();
-//         rect.x = i * 150;
-//         rect.fills = [{ type: 'SOLID', color: { r: 1, g: 0.5, b: 0 } }];
-//         return rect;
-//       });
-  
-//   for (const serializedChild of data.children) {
-//     const childNode = renderJSONSceneToFigma(serializedChild);
-    
-//     node.appendChild(childNode);
-//   }
-//   return node;
-// }
-
-export const renderJSONRootToFigma = (data: SerializedDocumentNode) => {
-  console.log({ data })
+/**
+ * @description 将 JSON 文档渲染到当前 Figma 文件。
+ * @param data JSON 化的 Figma 文档
+ */
+export const renderJSONRootToFigma = async (data: SerializedDocumentNode) => {
   const document = figma.root;
   for (const serializedPage of data.children) {
-    let page;
-    const existingPage = document.findChild((child) => child.id === serializedPage.id);
+    const existingPage = document.children.find(
+      (child): child is PageNode => child.type === 'PAGE' && child.id === serializedPage.id
+    );
+
+    let page: PageNode;
     if (existingPage) {
-      page = existingPage
+      page = existingPage;
     } else {
-      const newPage = figma.createPage();
-      document.appendChild(newPage);
+      page = figma.createPage();
+      document.appendChild(page);
     }
 
-    applyBaseProps(page, serializedPage);
+    pageMixin(page as any)(serializedPage as any);
 
-    for (const serializedChild of serializedPage.children.reverse()) {
-      console.log({ serializedChild })
-      traverseAndRenderNode(serializedChild, page);
-      // page.appendChild(childNode);
+    const pageChildren = Array.isArray(serializedPage.children) ? [...serializedPage.children].reverse() : [];
+    for (const serializedChild of pageChildren) {
+      await traverseAndRenderNode(serializedChild, page);
     }
   }
-
-  // const data.children
-  // const a = deserializeNode(data);
-  // console.log({ a })
-}
+};
 
 // renderJSONToFigma(test);
 
@@ -447,4 +352,3 @@ export const renderJSONRootToFigma = (data: SerializedDocumentNode) => {
 // }: { element: ReactElement, container: FrameNode }) => {
 //   console.log({ bridge, element, container });
 // }
-
