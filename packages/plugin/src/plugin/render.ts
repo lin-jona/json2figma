@@ -251,7 +251,7 @@ const patchedTextPropsAssign = propsAssign(
 
 // Custom async geometry mixin to handle style IDs asynchronously
 const asyncGeometryMixin = async (node: any, props: any) => {
-  // Handle style IDs asynchronously
+  // Handle style IDs asynchronously, including empty strings to clear styles
   if (props.fillStyleId !== undefined) {
     await node.setFillStyleIdAsync(props.fillStyleId);
   }
@@ -434,6 +434,46 @@ rendererFactories.FRAME = (node?: FrameNode) => async (props: any = {}) => {
 
   return frameNode;
 };
+
+rendererFactories.COMPONENT = ((node?: ComponentNode) => async (props: any = {}) => {
+  const componentNode = node || props.node || figma.createComponent();
+
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+
+  baseNodeMixin(componentNode)(cleanProps);
+  layoutMixin(componentNode)(cleanProps);
+  await asyncGeometryMixin(componentNode, props);
+  exportMixin(componentNode)(cleanProps);
+  blendMixin(componentNode)(cleanProps);
+  sceneNodeMixin(componentNode)(cleanProps);
+  constraintsMixin(componentNode)(cleanProps);
+
+  return componentNode;
+}) as any;
+
+rendererFactories.COMPONENTSET = ((node?: FrameNode) => async (props: any = {}) => {
+  const componentSetNode = node || props.node || figma.createFrame();
+
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+
+  baseNodeMixin(componentSetNode)(cleanProps);
+  layoutMixin(componentSetNode)(cleanProps);
+  await asyncGeometryMixin(componentSetNode, props);
+  exportMixin(componentSetNode)(cleanProps);
+  blendMixin(componentSetNode)(cleanProps);
+  sceneNodeMixin(componentSetNode)(cleanProps);
+  constraintsMixin(componentSetNode)(cleanProps);
+
+  return componentSetNode;
+}) as any;
 
 
 
