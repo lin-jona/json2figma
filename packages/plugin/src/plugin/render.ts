@@ -249,6 +249,31 @@ const patchedTextPropsAssign = propsAssign(
   }
 );
 
+// Custom async geometry mixin to handle style IDs asynchronously
+const asyncGeometryMixin = async (node: any, props: any) => {
+  // Handle style IDs asynchronously
+  if (props.fillStyleId !== undefined) {
+    await node.setFillStyleIdAsync(props.fillStyleId);
+  }
+  if (props.strokeStyleId !== undefined) {
+    await node.setStrokeStyleIdAsync(props.strokeStyleId);
+  }
+  if (props.effectStyleId !== undefined) {
+    await node.setEffectStyleIdAsync(props.effectStyleId);
+  }
+  if (props.backgroundStyleId !== undefined) {
+    await node.setBackgroundStyleIdAsync(props.backgroundStyleId);
+  }
+
+  // Apply geometry mixin but exclude style IDs since we handle them above
+  const geometryProps = { ...props };
+  delete geometryProps.fillStyleId;
+  delete geometryProps.strokeStyleId;
+  delete geometryProps.effectStyleId;
+  delete geometryProps.backgroundStyleId;
+  geometryMixin(node)(geometryProps);
+};
+
 const normalizeNodeProps = (node: any) => {
   const props = { ...node };
   if (
@@ -272,13 +297,20 @@ const describeNode = (node: any) => {
 rendererFactories.TEXT = (node?: TextNode) => async (props: any = {}) => {
   const textNode = node || props.node || figma.createText();
 
-  baseNodeMixin(textNode)(props);
-  layoutMixin(textNode)(props);
-  geometryMixin(textNode)(props);
-  exportMixin(textNode)(props);
-  blendMixin(textNode)(props);
-  sceneNodeMixin(textNode)(props);
-  constraintsMixin(textNode)(props);
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+  delete cleanProps.textStyleId; // Handle separately
+
+  baseNodeMixin(textNode)(cleanProps);
+  layoutMixin(textNode)(cleanProps);
+  await asyncGeometryMixin(textNode, props);
+  exportMixin(textNode)(cleanProps);
+  blendMixin(textNode)(cleanProps);
+  sceneNodeMixin(textNode)(cleanProps);
+  constraintsMixin(textNode)(cleanProps);
 
   const fontName = props.fontName || DEFAULT_FONT;
   if (fontName) {
@@ -298,10 +330,17 @@ rendererFactories.TEXT = (node?: TextNode) => async (props: any = {}) => {
     textNode.textAutoResize = props.textAutoResize || 'WIDTH_AND_HEIGHT';
   }
 
-  const oldCharacters = textNode.characters;
+  // Set characters after font is loaded
+  if (props.characters !== undefined) {
+    textNode.characters = props.characters;
+  }
+
   const oldFontSize = textNode.fontSize;
-  patchedTextPropsAssign(textNode)(props);
-  if (oldCharacters !== textNode.characters || oldFontSize !== textNode.fontSize) {
+  // Apply other text properties
+  const textProps = { ...cleanProps };
+  delete textProps.characters; // Already set above
+  patchedTextPropsAssign(textNode)(textProps);
+  if (oldFontSize !== textNode.fontSize) {
     // noop: reserved for potential layout updates
   }
 
@@ -310,6 +349,81 @@ rendererFactories.TEXT = (node?: TextNode) => async (props: any = {}) => {
   }
 
   return textNode;
+};
+
+rendererFactories.VECTOR = (node?: VectorNode) => async (props: any = {}) => {
+  const vectorNode = node || props.node || figma.createVector();
+
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+
+  baseNodeMixin(vectorNode)(cleanProps);
+  layoutMixin(vectorNode)(cleanProps);
+  await asyncGeometryMixin(vectorNode, props);
+  exportMixin(vectorNode)(cleanProps);
+  blendMixin(vectorNode)(cleanProps);
+  sceneNodeMixin(vectorNode)(cleanProps);
+  constraintsMixin(vectorNode)(cleanProps);
+
+  // Handle vector-specific properties
+  try {
+    if (props.vectorPaths) {
+      vectorNode.vectorPaths = props.vectorPaths;
+    }
+    if (props.vectorNetwork) {
+      vectorNode.vectorNetwork = props.vectorNetwork;
+    }
+    if (props.handleMirroring !== undefined) {
+      vectorNode.handleMirroring = props.handleMirroring;
+    }
+  } catch (error) {
+    console.warn(`Failed to set vector properties for ${describeNode(vectorNode)}:`, error);
+  }
+
+  return vectorNode;
+};
+
+rendererFactories.RECTANGLE = (node?: RectangleNode) => async (props: any = {}) => {
+  const rectangleNode = node || props.node || figma.createRectangle();
+
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+
+  baseNodeMixin(rectangleNode)(cleanProps);
+  layoutMixin(rectangleNode)(cleanProps);
+  await asyncGeometryMixin(rectangleNode, props);
+  exportMixin(rectangleNode)(cleanProps);
+  blendMixin(rectangleNode)(cleanProps);
+  sceneNodeMixin(rectangleNode)(cleanProps);
+  constraintsMixin(rectangleNode)(cleanProps);
+
+  return rectangleNode;
+};
+
+rendererFactories.ELLIPSE = (node?: EllipseNode) => async (props: any = {}) => {
+  const ellipseNode = node || props.node || figma.createEllipse();
+
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+
+  baseNodeMixin(ellipseNode)(cleanProps);
+  layoutMixin(ellipseNode)(cleanProps);
+  await asyncGeometryMixin(ellipseNode, props);
+  exportMixin(ellipseNode)(cleanProps);
+  blendMixin(ellipseNode)(cleanProps);
+  sceneNodeMixin(ellipseNode)(cleanProps);
+  constraintsMixin(ellipseNode)(cleanProps);
+
+  return ellipseNode;
 };
 
 async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
@@ -322,7 +436,12 @@ async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
 
     const renderer = factory(undefined);
     const normalizedProps = normalizeNodeProps(node);
-    const newNode = await renderer(normalizedProps);
+    // Handle both sync and async renderers
+    const renderResult = renderer(normalizedProps);
+    const newNode = renderResult && typeof renderResult.then === 'function'
+      ? await renderResult
+      : renderResult;
+
     if (!newNode) {
       return null;
     }
