@@ -231,7 +231,6 @@ const patchedTextPropsAssign = propsAssign(
     'textDecoration',
     'letterSpacing',
     'lineHeight',
-    'textStyleId',
     'hyperlink',
   ],
   {
@@ -246,10 +245,29 @@ const patchedTextPropsAssign = propsAssign(
     textDecoration: 'NONE',
     letterSpacing: { value: 0, unit: 'PIXELS' },
     lineHeight: { unit: 'AUTO' },
-    textStyleId: '',
     hyperlink: null,
   }
 );
+
+const normalizeNodeProps = (node: any) => {
+  const props = { ...node };
+  if (
+    ['FRAME', 'COMPONENT', 'INSTANCE', 'GROUP'].includes(node.type) &&
+    !props.fills &&
+    Array.isArray(props.backgrounds)
+  ) {
+    props.fills = props.backgrounds;
+  }
+
+  return props;
+};
+
+const describeNode = (node: any) => {
+  if (!node) {
+    return 'unknown';
+  }
+  return node.name || node.id || node.type || 'unnamed';
+};
 
 rendererFactories.TEXT = (node?: TextNode) => async (props: any = {}) => {
   const textNode = node || props.node || figma.createText();
@@ -287,32 +305,43 @@ rendererFactories.TEXT = (node?: TextNode) => async (props: any = {}) => {
     // noop: reserved for potential layout updates
   }
 
+  if (props.textStyleId) {
+    await textNode.setTextStyleIdAsync(props.textStyleId);
+  }
+
   return textNode;
 };
 
 async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
-  const factory = rendererFactories[node.type];
-  if (!factory) {
-    console.warn(`Unsupported node type: ${node.type}`);
-    return null;
-  }
-
-  const renderer = factory(undefined);
-  const newNode = await renderer(node);
-  if (!newNode) {
-    return null;
-  }
-
-  parentNode.appendChild(newNode);
-
-  if (Array.isArray(node.children) && node.children.length > 0 && 'appendChild' in newNode) {
-    const reversedChildren = [...node.children].reverse();
-    for (const child of reversedChildren) {
-      await traverseAndRenderNode(child, newNode as unknown as ChildrenMixin);
+  try {
+    const factory = rendererFactories[node.type];
+    if (!factory) {
+      console.warn(`Unsupported node type: ${node.type}`);
+      return null;
     }
-  }
 
-  return newNode;
+    const renderer = factory(undefined);
+    const normalizedProps = normalizeNodeProps(node);
+    const newNode = await renderer(normalizedProps);
+    if (!newNode) {
+      return null;
+    }
+
+    console.log(`Appending ${node.type}:${node.name || node.id} -> ${describeNode(parentNode)}`);
+    parentNode.appendChild(newNode);
+
+    if (Array.isArray(node.children) && node.children.length > 0 && 'appendChild' in newNode) {
+      for (const child of node.children) {
+        console.log(`Traversing child ${child.type}:${child.name || child.id} of parent ${describeNode(newNode)}`);
+        await traverseAndRenderNode(child, newNode as unknown as ChildrenMixin);
+      }
+    }
+
+    return newNode;
+  } catch (error) {
+    console.error(`Error rendering node ${node.type}:${node.name || node.id}:`, error);
+    return null;
+  }
 }
 
 /**
