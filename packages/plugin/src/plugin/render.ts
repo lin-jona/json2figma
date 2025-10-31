@@ -475,6 +475,28 @@ rendererFactories.COMPONENTSET = ((node?: FrameNode) => async (props: any = {}) 
   return componentSetNode;
 }) as any;
 
+rendererFactories.SVG = (node?: any) => async (props: any = {}) => {
+  // Create SVG node using Figma's createNodeFromSvg
+  const svgNode = node || props.node || figma.createNodeFromSvg(props.source);
+
+  const cleanProps = { ...props };
+  delete cleanProps.fillStyleId;
+  delete cleanProps.strokeStyleId;
+  delete cleanProps.effectStyleId;
+  delete cleanProps.backgroundStyleId;
+  delete cleanProps.source; // Don't pass source to mixins
+
+  baseNodeMixin(svgNode)(cleanProps);
+  layoutMixin(svgNode)(cleanProps);
+  await asyncGeometryMixin(svgNode, props);
+  exportMixin(svgNode)(cleanProps);
+  blendMixin(svgNode)(cleanProps);
+  sceneNodeMixin(svgNode)(cleanProps);
+  constraintsMixin(svgNode)(cleanProps);
+
+  return svgNode;
+};
+
 
 
 async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
