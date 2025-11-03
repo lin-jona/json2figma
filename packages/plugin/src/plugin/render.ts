@@ -251,27 +251,33 @@ const patchedTextPropsAssign = propsAssign(
 
 // Custom async geometry mixin to handle style IDs asynchronously
 const asyncGeometryMixin = async (node: any, props: any) => {
-  // Handle style IDs asynchronously, including empty strings to clear styles
-  if (props.fillStyleId !== undefined) {
+  // 针对样式 ID 采用异步设置；仅在节点支持相关 API 时才尝试调用
+  if (props.fillStyleId !== undefined && typeof node.setFillStyleIdAsync === 'function') {
     await node.setFillStyleIdAsync(props.fillStyleId);
   }
-  if (props.strokeStyleId !== undefined) {
+  if (props.strokeStyleId !== undefined && typeof node.setStrokeStyleIdAsync === 'function') {
     await node.setStrokeStyleIdAsync(props.strokeStyleId);
   }
-  if (props.effectStyleId !== undefined) {
+  if (props.effectStyleId !== undefined && typeof node.setEffectStyleIdAsync === 'function') {
     await node.setEffectStyleIdAsync(props.effectStyleId);
   }
-  if (props.backgroundStyleId !== undefined) {
+  if (props.backgroundStyleId !== undefined && typeof node.setBackgroundStyleIdAsync === 'function') {
     await node.setBackgroundStyleIdAsync(props.backgroundStyleId);
   }
 
-  // Apply geometry mixin but exclude style IDs since we handle them above
-  const geometryProps = { ...props };
-  delete geometryProps.fillStyleId;
-  delete geometryProps.strokeStyleId;
-  delete geometryProps.effectStyleId;
-  delete geometryProps.backgroundStyleId;
-  geometryMixin(node)(geometryProps);
+  // 仅对支持 GeometryMixin 的节点应用几何属性（例如 TEXT/RECTANGLE/ELLIPSE/VECTOR/FRAME/COMPONENT）
+  if (node && node.type !== 'GROUP') {
+    const geometryProps = { ...props };
+    delete geometryProps.fillStyleId;
+    delete geometryProps.strokeStyleId;
+    delete geometryProps.effectStyleId;
+    delete geometryProps.backgroundStyleId;
+    try {
+      geometryMixin(node)(geometryProps);
+    } catch (e) {
+      console.warn(`geometryMixin skipped for ${node.type || 'unknown'}:`, e);
+    }
+  }
 };
 
 const normalizeNodeProps = (node: any) => {
@@ -392,6 +398,13 @@ rendererFactories.RECTANGLE = (node?: RectangleNode) => async (props: any = {}) 
   sceneNodeMixin(rectangleNode)(cleanProps);
   constraintsMixin(rectangleNode)(cleanProps);
 
+  // Explicitly set corner radius properties
+  rectangleNode.cornerRadius = props.cornerRadius || 0;
+  rectangleNode.topLeftRadius = props.topLeftRadius || props.cornerRadius || 0;
+  rectangleNode.topRightRadius = props.topRightRadius || props.cornerRadius || 0;
+  rectangleNode.bottomLeftRadius = props.bottomLeftRadius || props.cornerRadius || 0;
+  rectangleNode.bottomRightRadius = props.bottomRightRadius || props.cornerRadius || 0;
+
   return rectangleNode;
 };
 
@@ -431,6 +444,15 @@ rendererFactories.FRAME = (node?: FrameNode) => async (props: any = {}) => {
   blendMixin(frameNode)(cleanProps);
   sceneNodeMixin(frameNode)(cleanProps);
   constraintsMixin(frameNode)(cleanProps);
+
+  // Explicitly set corner radius properties for frames
+  if (props.cornerRadius !== undefined) {
+    frameNode.cornerRadius = props.cornerRadius;
+    frameNode.topLeftRadius = props.topLeftRadius || props.cornerRadius;
+    frameNode.topRightRadius = props.topRightRadius || props.cornerRadius;
+    frameNode.bottomLeftRadius = props.bottomLeftRadius || props.cornerRadius;
+    frameNode.bottomRightRadius = props.bottomRightRadius || props.cornerRadius;
+  }
 
   return frameNode;
 };
@@ -504,8 +526,12 @@ async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
     // Special handling for GROUP nodes - create children first, then group them
     if (node.type === 'GROUP') {
       const childrenNodes: SceneNode[] = [];
+      
+      // First, create all children and append them to the actual parent
+      // This is necessary because figma.group() requires nodes to already be on the canvas
       if (Array.isArray(node.children) && node.children.length > 0) {
         for (const child of node.children) {
+          // Recursively create child nodes (with their descendants) and append to parent temporarily
           const childNode = await traverseAndRenderNode(child, parentNode);
           if (childNode) {
             childrenNodes.push(childNode);
@@ -513,30 +539,42 @@ async function traverseAndRenderNode(node: any, parentNode: ChildrenMixin) {
         }
       }
 
-      // Create the group with the children
-      const groupNode = childrenNodes.length > 0
-        ? figma.group(childrenNodes, parentNode as PageNode)
-        : figma.group([figma.createRectangle()], parentNode as PageNode); // Fallback for empty groups
-
-      // Apply minimal properties to the group - groups have limited configurable properties
-      const normalizedProps = normalizeNodeProps(node);
-      const groupProps = {
-        name: normalizedProps.name,
-        visible: normalizedProps.visible,
-        locked: normalizedProps.locked,
-        opacity: normalizedProps.opacity,
-      };
-
-      // Apply basic node properties
-      Object.assign(groupNode, groupProps);
-
-      // Remove the fallback rectangle if it was created
-      if (childrenNodes.length === 0 && groupNode.children.length === 1) {
-        const tempRect = groupNode.children[0];
-        if (tempRect.type === 'RECTANGLE') {
-          tempRect.remove();
-        }
+      // Create the group with the children that are now on the canvas
+      if (childrenNodes.length === 0) {
+        console.warn(`GROUP ${node.name || node.id} has no children, skipping`);
+        return null;
       }
+
+      // Group the nodes - figma.group expects nodes to be children of the parent already
+      console.log(`About to create group with ${childrenNodes.length} children`);
+      console.log(`figma.group type: ${typeof figma.group}`);
+      console.log(`figma object keys:`, Object.keys(figma).filter(k => k.includes('group')));
+      
+      if (typeof figma.group !== 'function') {
+        console.error('figma.group is not a function!');
+        throw new Error(`figma.group is not available. Type: ${typeof figma.group}`);
+      }
+      
+      const groupNode = figma.group(childrenNodes, parentNode as BaseNode & ChildrenMixin);
+
+      // Apply properties to the group using mixins
+      const normalizedProps = normalizeNodeProps(node);
+      const cleanProps = { ...normalizedProps };
+      delete cleanProps.fillStyleId;
+      delete cleanProps.strokeStyleId;
+      delete cleanProps.effectStyleId;
+      delete cleanProps.backgroundStyleId;
+
+      // Apply mixins - note that groups have limited properties
+      baseNodeMixin(groupNode)(cleanProps);
+      await asyncGeometryMixin(groupNode, normalizedProps);
+      exportMixin(groupNode)(cleanProps);
+      blendMixin(groupNode)(cleanProps);
+      sceneNodeMixin(groupNode)(cleanProps);
+
+      // Ensure position is set for absolute positioning in auto-layout
+      if (normalizedProps.x !== undefined) groupNode.x = normalizedProps.x;
+      if (normalizedProps.y !== undefined) groupNode.y = normalizedProps.y;
 
       console.log(`Created GROUP:${node.name || node.id} -> ${describeNode(parentNode)}`);
       return groupNode;
