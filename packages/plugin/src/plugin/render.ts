@@ -12,6 +12,7 @@ import {
   layoutMixin,
   pageMixin,
   sceneNodeMixin,
+  autoLayoutMixin,
 } from '@elemental-figma/object-bridge/lib/mixins';
 import rendererFactories from '@elemental-figma/object-bridge/lib/renderers';
 import { propsAssign, isValidSize } from '@elemental-figma/object-bridge/lib/utils';
@@ -511,6 +512,7 @@ rendererFactories.FRAME = (node?: FrameNode) => async (props: any = {}) => {
 
   baseNodeMixin(frameNode)(cleanProps);
   layoutMixin(frameNode)(cleanProps);
+  autoLayoutMixin(frameNode)(cleanProps);
   await asyncGeometryMixin(frameNode, props);
   exportMixin(frameNode)(cleanProps);
   blendMixin(frameNode)(cleanProps);
@@ -540,6 +542,7 @@ rendererFactories.COMPONENT = ((node?: ComponentNode) => async (props: any = {})
 
   baseNodeMixin(componentNode)(cleanProps);
   layoutMixin(componentNode)(cleanProps);
+  autoLayoutMixin(componentNode)(cleanProps);
   await asyncGeometryMixin(componentNode, props);
   exportMixin(componentNode)(cleanProps);
   blendMixin(componentNode)(cleanProps);
@@ -560,6 +563,7 @@ rendererFactories.COMPONENTSET = ((node?: FrameNode) => async (props: any = {}) 
 
   baseNodeMixin(componentSetNode)(cleanProps);
   layoutMixin(componentSetNode)(cleanProps);
+  autoLayoutMixin(componentSetNode)(cleanProps);
   await asyncGeometryMixin(componentSetNode, props);
   exportMixin(componentSetNode)(cleanProps);
   blendMixin(componentSetNode)(cleanProps);
