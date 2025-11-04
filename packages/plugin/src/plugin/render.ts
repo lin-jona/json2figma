@@ -280,6 +280,67 @@ const asyncGeometryMixin = async (node: any, props: any) => {
   }
 };
 
+/**
+ * Convert gradientHandlePositions to gradientTransform matrix
+ * @param positions Array of 3 positions [start, end, perpendicular]
+ * @returns 2x3 transformation matrix [[a, b, c], [d, e, f]]
+ */
+const convertGradientHandlePositionsToTransform = (positions: Array<{x: number, y: number}>): [[number, number, number], [number, number, number]] => {
+  if (!positions || positions.length !== 3) {
+    throw new Error('gradientHandlePositions must have exactly 3 positions');
+  }
+
+  const [start, end, perp] = positions;
+
+  // Calculate the transformation matrix from the three handle positions
+  // The matrix maps from gradient space (0,0) to (1,0) to the actual positions
+  // start = origin, end = x-axis direction, perp = y-axis direction
+
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const px = perp.x - start.x;
+  const py = perp.y - start.y;
+
+  return [
+    [dx, dy, start.x],
+    [px, py, start.y]
+  ];
+};
+
+/**
+ * Convert gradient fills from gradientHandlePositions to gradientTransform
+ */
+const convertGradientFills = (fills: any[]): any[] => {
+  if (!Array.isArray(fills)) return fills;
+
+  return fills.map(fill => {
+    if (!fill || typeof fill !== 'object') return fill;
+
+    // Check if this is a gradient fill with gradientHandlePositions
+    if (fill.gradientHandlePositions &&
+        (fill.type === 'GRADIENT_LINEAR' ||
+         fill.type === 'GRADIENT_RADIAL' ||
+         fill.type === 'GRADIENT_ANGULAR' ||
+         fill.type === 'GRADIENT_DIAMOND')) {
+
+      const { gradientHandlePositions, ...rest } = fill;
+
+      try {
+        const gradientTransform = convertGradientHandlePositionsToTransform(gradientHandlePositions);
+        return {
+          ...rest,
+          gradientTransform
+        };
+      } catch (e) {
+        console.warn('Failed to convert gradientHandlePositions:', e);
+        return fill;
+      }
+    }
+
+    return fill;
+  });
+};
+
 const normalizeNodeProps = (node: any) => {
   const props = { ...node };
   if (
@@ -288,6 +349,17 @@ const normalizeNodeProps = (node: any) => {
     Array.isArray(props.backgrounds)
   ) {
     props.fills = props.backgrounds;
+  }
+
+  // Convert gradient fills from gradientHandlePositions to gradientTransform
+  if (props.fills) {
+    props.fills = convertGradientFills(props.fills);
+  }
+  if (props.backgrounds) {
+    props.backgrounds = convertGradientFills(props.backgrounds);
+  }
+  if (props.strokes) {
+    props.strokes = convertGradientFills(props.strokes);
   }
 
   return props;
